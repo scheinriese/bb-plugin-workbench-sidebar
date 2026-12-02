@@ -167,6 +167,7 @@ import { SidebarSectionOrderList } from "./SidebarSectionOrderList.js";
 import {
   useSectionThreadDnd,
   type SectionThreadDndState,
+  type SidebarThreadDndContainer,
 } from "../dnd/useSectionThreadDnd.js";
 import {
   getSidebarThreadRowDroppableId,
@@ -260,7 +261,10 @@ interface ChronologicalBuiltInSidebarSections {
   threads: Omit<BuiltInSidebarSectionOptions, "content">;
 }
 
-interface ChronologicalSectionThreadSectionsProps extends SectionThreadTreeProps {
+interface ChronologicalSectionThreadSectionsProps
+  extends SectionThreadTreeProps {
+  leading?: ReactNode;
+  additionalContainers?: readonly SidebarThreadDndContainer[];
   builtInSections: ChronologicalBuiltInSidebarSections;
   onCreateThread?: () => void;
   topLevelSectionOrder: readonly SidebarSectionId[];
@@ -1985,6 +1989,8 @@ export const ProjectThreadTree = memo(function ProjectThreadTree({
 
 export const ChronologicalSectionThreadSections = memo(
   function ChronologicalSectionThreadSections({
+    leading,
+    additionalContainers,
     threadListState,
     compareThreads,
     sections = EMPTY_THREAD_SECTIONS,
@@ -2033,6 +2039,7 @@ export const ChronologicalSectionThreadSections = memo(
       [threads, compareThreads, sections, groupThreadsByEnvironment],
     );
     const sectionDnd = useSectionThreadDnd({
+      additionalContainers,
       containerId: CHRONOLOGICAL_CONTAINER_ID,
       enabled: true,
       rootItems,
@@ -2050,7 +2057,12 @@ export const ChronologicalSectionThreadSections = memo(
       pinnedRootNodes,
       sectionDnd,
       sections,
-      threads,
+      threads: [
+        ...threads,
+        ...(additionalContainers ?? []).flatMap((c) =>
+          getProjectThreadItemDescendants(c.items),
+        ),
+      ],
     });
     const sectionItems = rootItems.filter((item) => item.kind === "section");
     const looseItems = useMemo(
@@ -2227,6 +2239,7 @@ export const ChronologicalSectionThreadSections = memo(
         {sectionDnd ? (
           <DndContext {...sectionDnd.dndContextProps}>
             <SectionThreadDndProvider value={renderedSectionDnd}>
+              {leading}
               {orderedSections}
               <SectionThreadDragOverlayPortal
                 activeThread={sectionDnd.activeThread}
@@ -2234,7 +2247,10 @@ export const ChronologicalSectionThreadSections = memo(
             </SectionThreadDndProvider>
           </DndContext>
         ) : (
-          orderedSections
+          <>
+            {leading}
+            {orderedSections}
+          </>
         )}
         <ThreadListMore />
       </ThreadListVisibility>

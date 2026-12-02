@@ -354,3 +354,11 @@ export function partitionTeamThreads(
   }
   return { sections, members };
 }
+
+export const TEAM_CHIEF_PARENT_KEY = "sidebar:team-chief";
+export const TEAM_MEMBERS_PARENT_KEY = "sidebar:team-members";
+export function compareTeamMembers(team: TeamSidebarDto) {
+  const order = new Map(team.members.map((m) => [m.threadId, m.order]));
+  return (a: SidebarThread, b: SidebarThread) =>
+    (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0);
+}

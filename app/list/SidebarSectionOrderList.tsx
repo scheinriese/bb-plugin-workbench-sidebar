@@ -11,6 +11,7 @@ interface SidebarSectionOrderListProps {
   children: (sectionId: SidebarSectionId) => ReactNode;
   dndContextProps?: ReorderDndContextProps;
   order: readonly SidebarSectionId[];
+  leading?: ReactNode;
   trailing?: ReactNode;
 }
 
@@ -18,6 +19,7 @@ export function SidebarSectionOrderList({
   children,
   dndContextProps,
   order,
+  leading,
   trailing,
 }: SidebarSectionOrderListProps) {
   const content = (
@@ -30,10 +32,14 @@ export function SidebarSectionOrderList({
 
   return dndContextProps ? (
     <DndContext {...dndContextProps}>
+      {leading}
       {content}
       {trailing}
     </DndContext>
   ) : (
-    content
+    <>
+      {leading}
+      {content}
+    </>
   );
 }

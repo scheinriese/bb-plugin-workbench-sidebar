@@ -18,7 +18,12 @@ import {
   ThreadListVisibilityGroupScope,
   ThreadListMore,
 } from "../list/ThreadListVisibility.js";
-import { teamSectionId } from "./team.js";
+import {
+  teamSectionId,
+  compareTeamMembers,
+  TEAM_CHIEF_PARENT_KEY,
+  TEAM_MEMBERS_PARENT_KEY,
+} from "./team.js";
 import type { TeamSidebarDto } from "../../shared/boat-sidebar.js";
 import type { SidebarSectionId } from "../model/sidebar-section-id.js";
 
@@ -68,9 +73,7 @@ export function TeamBlock({
   if (!team?.enabled) return null;
   const chief = threads.filter((t) => t.id === team.lead?.threadId);
   const members = threads.filter((t) => t.id !== team.lead?.threadId);
-  const order = new Map(team.members.map((m) => [m.threadId, m.order]));
-  const compareThreads = (a: SidebarThread, b: SidebarThread) =>
-    (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0);
+  const compareThreads = compareTeamMembers(team);
   const docked = index.dock;
   const renderProject = (
     { project, teamProject, leadThreadIds }: (typeof projects)[number],
@@ -136,6 +139,8 @@ export function TeamBlock({
             {chief.length ? (
               <ProjectThreadTree
                 {...treeProps}
+                dndParentKey={TEAM_CHIEF_PARENT_KEY}
+                sortableParentKey={TEAM_CHIEF_PARENT_KEY}
                 threadListState={{ status: "ready", threads: chief }}
               />
             ) : (
@@ -207,6 +212,8 @@ export function TeamBlock({
               <div id="wb-team-members">
                 <ProjectThreadTree
                   {...treeProps}
+                  dndParentKey={TEAM_MEMBERS_PARENT_KEY}
+                  sortableParentKey={TEAM_MEMBERS_PARENT_KEY}
                   compareThreads={compareThreads}
                   threadListState={{ status: "ready", threads: members }}
                 />

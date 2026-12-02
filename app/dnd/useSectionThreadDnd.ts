@@ -102,11 +102,20 @@ export interface SectionThreadDndState {
   pinnedReorderPending: boolean;
 }
 
+// Render-only groups (Team) share the production drag session without becoming
+// native BB projects or custom sections. Ownership remains engine-derived.
+export interface SidebarThreadDndContainer {
+  parentKey: string;
+  projectId?: string;
+  items: readonly ProjectThreadItem[];
+}
+
 interface UseSectionThreadDndArgs {
   containerId: string;
   containerProjectId?: string;
   enabled: boolean;
   rootItems: readonly ProjectThreadItem[];
+  additionalContainers?: readonly SidebarThreadDndContainer[];
   topLevelSectionOrder: readonly SidebarSectionId[];
   onTopLevelSectionOrderChange: (order: SidebarSectionId[]) => void;
   onExpandThread?: (threadId: string) => void;
@@ -122,6 +131,7 @@ interface UseSectionThreadDndArgs {
 }
 
 interface SectionThreadDndLookup {
+  groupedParentKeys: Set<string>;
   groupThreadsByItemId: Map<string, SidebarThread[]>;
   rootThreadIdsByItemId: Map<string, string[]>;
   pinnedThreadIds: string[];
@@ -200,6 +210,7 @@ interface RetainedNestTarget {
 type RowDropState = SectionThreadNestTarget;
 
 interface CollectSectionThreadDndLookupOptions {
+  additionalContainers?: readonly SidebarThreadDndContainer[];
   groups?: boolean;
   containerProjectId?: string;
   pinnedRootItems?: readonly ProjectThreadItem[];
@@ -225,6 +236,7 @@ export function collectSectionThreadDndLookup(
   options: CollectSectionThreadDndLookupOptions = {},
 ): SectionThreadDndLookup {
   const lookup: SectionThreadDndLookup = {
+    groupedParentKeys: new Set(),
     groupThreadsByItemId: new Map(),
     rootThreadIdsByItemId: new Map(),
     pinnedThreadIds: pinnedThreads.map((thread) => thread.id),
@@ -345,6 +357,13 @@ export function collectSectionThreadDndLookup(
     walk(options.pinnedRootItems, PINNED_THREAD_PARENT_KEY);
   }
   walk(items, containerId);
+  for (const container of options.additionalContainers ?? []) {
+    lookup.groupedParentKeys.add(container.parentKey);
+    lookup.sectionIdByParentKey.set(container.parentKey, null);
+    if (container.projectId !== undefined)
+      lookup.projectIdByParentKey.set(container.parentKey, container.projectId);
+    walk(container.items, container.parentKey);
+  }
   return lookup;
 }
 
@@ -564,11 +583,12 @@ function resolveNestDecision(
       reason: "already-child",
     };
   }
-  const sectionId = options.groups
-    ? undefined
-    : parentKey === PINNED_THREAD_PARENT_KEY
-      ? (parentThread.sectionId ?? null)
-      : (lookup.sectionIdByParentKey.get(parentKey) ?? null);
+  const sectionId =
+    options.groups || lookup.groupedParentKeys.has(parentKey)
+      ? undefined
+      : parentKey === PINNED_THREAD_PARENT_KEY
+        ? (parentThread.sectionId ?? null)
+        : (lookup.sectionIdByParentKey.get(parentKey) ?? null);
   return {
     kind: "nest",
     activeId,
@@ -745,9 +765,10 @@ export function resolveSectionThreadDropDecision(
   }
 
   if (!lookup.sectionIdByParentKey.has(toParentKey)) return null;
-  const sectionId = options.groups
-    ? undefined
-    : (lookup.sectionIdByParentKey.get(toParentKey) ?? null);
+  const sectionId =
+    options.groups || lookup.groupedParentKeys.has(toParentKey)
+      ? undefined
+      : (lookup.sectionIdByParentKey.get(toParentKey) ?? null);
   const unpinThreadIds = getPinnedThreadIds(threads);
   const updates = threads.flatMap((thread): SectionThreadUpdate[] => {
     const detach = lookup.nestParentIdByItemId.has(thread.id);
@@ -954,6 +975,7 @@ export function useSectionThreadDnd({
   containerProjectId,
   enabled,
   rootItems,
+  additionalContainers,
   topLevelSectionOrder,
   onTopLevelSectionOrderChange,
   onExpandThread,
@@ -971,9 +993,10 @@ export function useSectionThreadDnd({
         containerId,
         pinnedThreads,
         pinnedRootNodes,
-        { groups, pinnedRootItems, containerProjectId },
+        { groups, pinnedRootItems, containerProjectId, additionalContainers },
       ),
     [
+      additionalContainers,
       containerId,
       containerProjectId,
       groups,
