@@ -1,3 +1,4 @@
+import { reorderStoredOrder } from "../model/stored-order.js";
 import type { SidebarProject } from "../model/use-sidebar-data.js";
 import type {
   TeamMemberDto,
@@ -357,8 +358,62 @@ export function partitionTeamThreads(
 
 export const TEAM_CHIEF_PARENT_KEY = "sidebar:team-chief";
 export const TEAM_MEMBERS_PARENT_KEY = "sidebar:team-members";
-export function compareTeamMembers(team: TeamSidebarDto) {
-  const order = new Map(team.members.map((m) => [m.threadId, m.order]));
+// Preference identities are members, not names, ranks, or native BB projects.
+// Missing/new members follow the saved prefix in producer order; stale and
+// duplicate ids never create rows. Chief and project leads have separate UI.
+function orderedMembers(team: TeamSidebarDto) {
+  return team.members
+    .filter(
+      (m) => m.kind !== "project-lead" && m.threadId !== team.lead?.threadId,
+    )
+    .sort((a, b) => a.order - b.order);
+}
+export function resolveTeamMemberOrder(
+  team: TeamSidebarDto,
+  saved: readonly string[],
+) {
+  const available = new Set(orderedMembers(team).map((m) => m.memberId));
+  return [
+    ...new Set([...saved.filter((id) => available.has(id)), ...available]),
+  ];
+}
+export function reorderTeamMembers(
+  team: TeamSidebarDto,
+  saved: readonly string[],
+  visibleHomeIds: readonly string[],
+  activeHomeId: string,
+  overHomeId: string,
+) {
+  const byHome = new Map(
+    orderedMembers(team).map((m) => [m.threadId, m.memberId]),
+  );
+  const activeId = byHome.get(activeHomeId),
+    overId = byHome.get(overHomeId);
+  if (!activeId || !overId) return null;
+  const visible = new Set(visibleHomeIds.flatMap((id) => byHome.get(id) ?? []));
+  const order = resolveTeamMemberOrder(team, saved);
+  // Match section-order persistence: pinned/unavailable member slots stay put.
+  return reorderStoredOrder({
+    order,
+    visibleIds: order.filter((id) => visible.has(id)),
+    activeId,
+    overId,
+  });
+}
+export function compareTeamMembers(
+  team: TeamSidebarDto,
+  saved: readonly string[] = [],
+) {
+  const rank = new Map(
+    resolveTeamMemberOrder(team, saved).map((id, i) => [id, i]),
+  );
+  const hasSavedMembers = saved.some((id) => rank.has(id));
+  const order = new Map(
+    team.members.map((m) => [
+      m.threadId,
+      hasSavedMembers ? (rank.get(m.memberId) ?? m.order) : m.order,
+    ]),
+  );
   return (a: SidebarThread, b: SidebarThread) =>
     (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0);
 }

@@ -29,12 +29,14 @@ import type { SidebarSectionId } from "../model/sidebar-section-id.js";
 
 export function TeamBlock({
   projects,
+  memberOrder,
   threads,
   treeProps,
   onNavigate,
   onCreateProjectThread,
 }: {
   onCreateProjectThread?: (id: string) => void;
+  memberOrder?: readonly string[];
   projects: readonly {
     project: SidebarProject;
     teamProject: TeamSidebarDto["projects"][number];
@@ -73,7 +75,7 @@ export function TeamBlock({
   if (!team?.enabled) return null;
   const chief = threads.filter((t) => t.id === team.lead?.threadId);
   const members = threads.filter((t) => t.id !== team.lead?.threadId);
-  const compareThreads = compareTeamMembers(team);
+  const compareThreads = compareTeamMembers(team, memberOrder);
   const docked = index.dock;
   const renderProject = (
     { project, teamProject, leadThreadIds }: (typeof projects)[number],

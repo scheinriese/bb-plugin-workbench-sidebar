@@ -90,6 +90,12 @@ function definePreference<Schema extends z.ZodTypeAny>(
 }
 
 export const preferenceDefinitions = {
+  teamMemberOrder: definePreference(
+    stringListSchema,
+    [],
+    "Manual Team member order by stable member id; empty uses producer order.",
+    null,
+  ),
   showProviderOnEveryRow: definePreference(
     z.boolean(),
     false,

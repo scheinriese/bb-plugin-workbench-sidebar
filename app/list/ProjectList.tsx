@@ -5,6 +5,7 @@ import {
   groupTeamProjects,
   partitionTeamThreads,
   compareTeamMembers,
+  reorderTeamMembers,
   teamSectionId,
   TEAM_CHIEF_PARENT_KEY,
   TEAM_MEMBERS_PARENT_KEY,
@@ -12,6 +13,7 @@ import {
 import { useOrderHold, holdComparator } from "../workbench/OrderHold.js";
 import { firstRollupCrossings } from "../workbench/auto-collapse.js";
 import {
+  teamMemberOrderAtom,
   collapsedThreadIdsAtom,
   rollupSeenThreadIdsAtom,
 } from "../preferences/atoms.js";
@@ -1364,6 +1366,7 @@ function ProjectListComponent({
     useSidebarData();
   const personalProjectId = personalProject?.id ?? null;
   const team = useTeamState();
+  const [teamMemberOrder, setTeamMemberOrder] = useAtom(teamMemberOrderAtom);
   const resolvedProjects = useMemo(
     () => resolveTeamProjects(team, projects),
     [team, projects],
@@ -1830,6 +1833,21 @@ function ProjectListComponent({
 
   const teamDndContainers = useMemo<SidebarThreadDndContainer[]>(() => {
     if (!team) return [];
+    const memberItems = buildProjectThreadGroups(
+      teamMemberThreads.filter((t) => t.id !== team.lead?.threadId),
+      compareTeamMembers(team, teamMemberOrder),
+      groupThreadsByEnvironment,
+    );
+    const homeIds = new Set(
+      team.members
+        .filter((m) => m.kind !== "project-lead")
+        .map((m) => m.threadId),
+    );
+    const reorderableIds = memberItems.flatMap((item) =>
+      item.kind === "thread" && homeIds.has(item.node.thread.id)
+        ? [item.node.thread.id]
+        : [],
+    );
     return [
       {
         parentKey: TEAM_CHIEF_PARENT_KEY,
@@ -1841,11 +1859,21 @@ function ProjectListComponent({
       },
       {
         parentKey: TEAM_MEMBERS_PARENT_KEY,
-        items: buildProjectThreadGroups(
-          teamMemberThreads.filter((t) => t.id !== team.lead?.threadId),
-          compareTeamMembers(team),
-          groupThreadsByEnvironment,
-        ),
+        items: memberItems,
+        reorder: {
+          itemIds: reorderableIds,
+          onReorder: (activeId, overId) =>
+            setTeamMemberOrder(
+              (current) =>
+                reorderTeamMembers(
+                  team,
+                  current,
+                  reorderableIds,
+                  activeId,
+                  overId,
+                ) ?? current,
+            ),
+        },
       },
       ...teamProjects.map(({ project, teamProject }) => ({
         parentKey: teamSectionId(teamProject.leadThreadId),
@@ -1859,6 +1887,8 @@ function ProjectListComponent({
     ];
   }, [
     team,
+    teamMemberOrder,
+    setTeamMemberOrder,
     teamMemberThreads,
     teamProjects,
     sidebarThreadComparator,
@@ -1875,6 +1905,7 @@ function ProjectListComponent({
 
   const teamContent = (
     <TeamBlock
+      memberOrder={teamMemberOrder}
       onCreateProjectThread={handleCreateProjectThread}
       projects={teamProjects}
       threads={teamMemberThreads}

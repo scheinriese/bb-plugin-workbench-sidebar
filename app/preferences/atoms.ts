@@ -58,3 +58,6 @@ export const showProviderOnEveryRowAtom = createSyncedPreferenceAtom(
 );
 export const calmFacesAtom = createSyncedPreferenceAtom("calmFaces");
 export const teamCollapsedAtom = createSyncedPreferenceAtom("teamCollapsed");
+
+export const teamMemberOrderAtom =
+  createSyncedPreferenceAtom("teamMemberOrder");

@@ -56,7 +56,13 @@ afterEach(() => {
   observed.props = null;
   observed.context = null;
 });
-async function mount(mode: OrganizationMode, enabled = true, pins = false) {
+async function mount(
+  mode: OrganizationMode,
+  enabled = true,
+  pins = false,
+  persisted = new Map<string, unknown>(),
+  modify = (_fixture: ReturnType<typeof teamFixture>) => {},
+) {
   setPreferencesMirrorStorageForTest(null);
   const f = teamFixture();
   f.threads.push(
@@ -98,10 +104,17 @@ async function mount(mode: OrganizationMode, enabled = true, pins = false) {
       t.pinnedAt = 20;
       t.isPinned = true;
     }
+  modify(f);
+  const setPreference = vi.fn((input: unknown) => {
+    const { key, value } = input as { key: string; value: unknown };
+    // Fake host KV outlives the React tree AND all Workbench sync/atom state.
+    persisted.set(key, value);
+    return input;
+  });
   const update = vi.fn(async () => undefined as never);
   const pin = vi.fn(async () => undefined as never);
   const reorderPinned = vi.fn(async () => undefined as never);
-  renderSlot(
+  const rendered = renderSlot(
     app.threadLists[0]!,
     {
       activeThreadId: null,
@@ -126,9 +139,13 @@ async function mount(mode: OrganizationMode, enabled = true, pins = false) {
       },
       rpc: {
         listPreferences: () => ({
-          preferences: { ...defaultPreferences(), organizationMode: mode },
+          preferences: {
+            ...defaultPreferences(),
+            ...Object.fromEntries(persisted),
+            organizationMode: mode,
+          },
         }),
-        setPreference: (value) => value,
+        setPreference,
         teamArtwork: () => ({}),
       },
       sdk: {
@@ -152,7 +169,7 @@ async function mount(mode: OrganizationMode, enabled = true, pins = false) {
   await waitFor(() =>
     expect(screen.queryByLabelText("Loading sidebar navigation")).toBeNull(),
   );
-  return { update, pin, reorderPinned };
+  return { ...rendered, update, pin, reorderPinned, setPreference };
 }
 function registered(id: string) {
   const node = observed.context!.draggableNodes.get(id);
@@ -190,7 +207,7 @@ const modes = ["chronological", "project", "machine"] as const;
 it.each(modes)(
   "shares production drag, nest, detach and pin paths with relocated Team work (%s)",
   async (mode) => {
-    const { update, pin } = await mount(mode);
+    const { update, pin, setPreference } = await mount(mode);
     for (const id of [
       "thr_checkout",
       "thr_nora",
@@ -249,12 +266,17 @@ it.each(modes)(
     await waitFor(() =>
       expect(pin).toHaveBeenCalledWith({ threadId: "example-member-work" }),
     );
+    expect(
+      setPreference.mock.calls.filter(
+        ([v]) => (v as { key: string }).key === "teamMemberOrder",
+      ),
+    ).toHaveLength(0);
   },
 );
 it.each(modes)(
   "collects member/project/native pins and descendants once in Pinned (%s)",
   async (mode) => {
-    const { reorderPinned } = await mount(mode, true, true);
+    const { reorderPinned, setPreference } = await mount(mode, true, true);
     const ids = [
       "example-member-work",
       "thr_nora",
@@ -288,12 +310,17 @@ it.each(modes)(
         expect.objectContaining({ threadId: "example-member-work" }),
       ),
     );
+    expect(
+      setPreference.mock.calls.filter(
+        ([v]) => (v as { key: string }).key === "teamMemberOrder",
+      ),
+    ).toHaveLength(0);
   },
 );
 it.each(modes)(
   "preserves native nesting and pins with Team disabled (%s)",
   async (mode) => {
-    const { update } = await mount(mode, false, true);
+    const { update, setPreference } = await mount(mode, false, true);
     expect(document.querySelector(".wb-team-block")).toBeNull();
     expect(
       document.querySelectorAll(
@@ -313,5 +340,167 @@ it.each(modes)(
         }),
       ),
     );
+    expect(
+      setPreference.mock.calls.filter(
+        ([v]) => (v as { key: string }).key === "teamMemberOrder",
+      ),
+    ).toHaveLength(0);
+  },
+);
+
+// Only roster home rows participate in manual member ordering; task/review
+// descendants must travel with their parent, not become independent members.
+const memberHomes = [
+  "thr_iris",
+  "thr_developer",
+  "thr_writer",
+  "thr_olive",
+  "thr_scout",
+];
+function renderedMembers() {
+  return Array.from(
+    document.querySelectorAll("#wb-team-members [data-sidebar-thread-id]"),
+  )
+    .map((el) => el.getAttribute("data-sidebar-thread-id"))
+    .filter((id) => memberHomes.includes(id!));
+}
+function remountReset() {
+  cleanup();
+  resetPreferencesSyncForTest();
+}
+it.each(modes)(
+  "persists rendered member reorder through fresh sync hydration and every mode (from %s)",
+  async (mode) => {
+    const persisted = new Map<string, unknown>();
+    const { update, pin, reorderPinned, setPreference } = await mount(
+      mode,
+      true,
+      false,
+      persisted,
+    );
+    expect(renderedMembers()).toEqual(memberHomes);
+    await start("thr_iris");
+    await over("thr_iris", "thr_olive");
+    await act(async () => observed.props!.onDragCancel!({} as never));
+    expect(renderedMembers()).toEqual(memberHomes);
+    await start("thr_iris");
+    await end("thr_iris", "thr_iris");
+    expect(renderedMembers()).toEqual(memberHomes);
+    expect(persisted.has("teamMemberOrder")).toBe(false);
+
+    await start("thr_iris");
+    await over("thr_iris", "thr_olive");
+    await end("thr_iris", "thr_olive");
+    expect(renderedMembers()).toEqual([
+      "thr_developer",
+      "thr_writer",
+      "thr_olive",
+      "thr_iris",
+      "thr_scout",
+    ]);
+    // Descendants stay under Olive when she moves relative to Iris.
+    const tree = Array.from(
+      document.querySelectorAll("#wb-team-members [data-sidebar-thread-id]"),
+    ).map((el) => el.getAttribute("data-sidebar-thread-id"));
+    expect(
+      tree.slice(tree.indexOf("thr_olive"), tree.indexOf("thr_iris")),
+    ).toEqual(["thr_olive", "example-member-work", "example-review"]);
+    await waitFor(() =>
+      expect(setPreference).toHaveBeenCalledWith(
+        expect.objectContaining({
+          key: "teamMemberOrder",
+          value: ["developer", "writer", "olive", "iris", "scout"],
+        }),
+      ),
+    );
+    expect(update).not.toHaveBeenCalled();
+    expect(pin).not.toHaveBeenCalled();
+    expect(reorderPinned).not.toHaveBeenCalled();
+
+    remountReset();
+    await mount(mode, true, false, persisted);
+    expect(renderedMembers()).toEqual([
+      "thr_developer",
+      "thr_writer",
+      "thr_olive",
+      "thr_iris",
+      "thr_scout",
+    ]);
+    // Also persist a backwards move, without resurrecting producer order.
+    await start("thr_scout");
+    await over("thr_scout", "thr_developer");
+    await end("thr_scout", "thr_developer");
+    const expected = [
+      "thr_scout",
+      "thr_developer",
+      "thr_writer",
+      "thr_olive",
+      "thr_iris",
+    ];
+    expect(renderedMembers()).toEqual(expected);
+    await waitFor(() =>
+      expect(persisted.get("teamMemberOrder")).toEqual([
+        "scout",
+        "developer",
+        "writer",
+        "olive",
+        "iris",
+      ]),
+    );
+    for (const nextMode of modes) {
+      remountReset();
+      await mount(nextMode, true, false, persisted);
+      expect(renderedMembers()).toEqual(expected);
+    }
+  },
+);
+it.each(modes)(
+  "keeps pinned members in their saved slots when reordering visible members (%s)",
+  async (mode) => {
+    const persisted = new Map<string, unknown>([
+      ["teamMemberOrder", ["olive", "writer", "iris", "scout", "developer"]],
+    ]);
+    await mount(mode, true, false, persisted, (f) => {
+      const writer = f.threads.find((t) => t.id === "thr_writer")!;
+      writer.pinnedAt = 30;
+      writer.isPinned = true;
+    });
+    expect(renderedMembers()).toEqual([
+      "thr_olive",
+      "thr_iris",
+      "thr_scout",
+      "thr_developer",
+    ]);
+    const pinned = document.querySelectorAll(
+      '[data-sidebar-thread-id="thr_writer"]',
+    );
+    expect(pinned).toHaveLength(1);
+    expect(pinned[0]!.closest(".wb-team-block")).toBeNull();
+    await start("thr_developer");
+    await end("thr_developer", "thr_iris");
+    expect(renderedMembers()).toEqual([
+      "thr_olive",
+      "thr_developer",
+      "thr_iris",
+      "thr_scout",
+    ]);
+    await waitFor(() =>
+      expect(persisted.get("teamMemberOrder")).toEqual([
+        "olive",
+        "writer",
+        "developer",
+        "iris",
+        "scout",
+      ]),
+    );
+    remountReset();
+    await mount(mode, true, false, persisted);
+    expect(renderedMembers()).toEqual([
+      "thr_olive",
+      "thr_writer",
+      "thr_developer",
+      "thr_iris",
+      "thr_scout",
+    ]);
   },
 );

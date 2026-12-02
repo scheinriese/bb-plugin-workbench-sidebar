@@ -108,6 +108,11 @@ export interface SidebarThreadDndContainer {
   parentKey: string;
   projectId?: string;
   items: readonly ProjectThreadItem[];
+  // Opt in only specific root rows; ordinary task and native sort semantics stay intact.
+  reorder?: {
+    itemIds: readonly string[];
+    onReorder: (activeId: string, overId: string) => void;
+  };
 }
 
 interface UseSectionThreadDndArgs {
@@ -132,6 +137,7 @@ interface UseSectionThreadDndArgs {
 
 interface SectionThreadDndLookup {
   groupedParentKeys: Set<string>;
+  reorderableItemIdsByParentKey: Map<string, readonly string[]>;
   groupThreadsByItemId: Map<string, SidebarThread[]>;
   rootThreadIdsByItemId: Map<string, string[]>;
   pinnedThreadIds: string[];
@@ -166,6 +172,12 @@ export type SectionThreadDropDecision =
   | ({ kind: "nest"; parentThreadId: string } & SectionThreadDropChanges)
   | ({ kind: "pin" } & SectionThreadDropChanges)
   | { kind: "reorder-pinned"; activeId: string; overId: string }
+  | {
+      kind: "reorder-container";
+      activeId: string;
+      overId: string;
+      parentKey: string;
+    }
   | {
       kind: "rejected";
       activeId: string;
@@ -237,6 +249,7 @@ export function collectSectionThreadDndLookup(
 ): SectionThreadDndLookup {
   const lookup: SectionThreadDndLookup = {
     groupedParentKeys: new Set(),
+    reorderableItemIdsByParentKey: new Map(),
     groupThreadsByItemId: new Map(),
     rootThreadIdsByItemId: new Map(),
     pinnedThreadIds: pinnedThreads.map((thread) => thread.id),
@@ -363,6 +376,17 @@ export function collectSectionThreadDndLookup(
     if (container.projectId !== undefined)
       lookup.projectIdByParentKey.set(container.parentKey, container.projectId);
     walk(container.items, container.parentKey);
+    if (container.reorder) {
+      const roots = new Set(
+        container.items.flatMap((item) =>
+          item.kind === "thread" ? [item.node.thread.id] : [],
+        ),
+      );
+      lookup.reorderableItemIdsByParentKey.set(
+        container.parentKey,
+        container.reorder.itemIds.filter((id) => roots.has(id)),
+      );
+    }
   }
   return lookup;
 }
@@ -782,6 +806,22 @@ export function resolveSectionThreadDropDecision(
     return detach ? [{ threadId: thread.id, parentThreadId: null }] : [];
   });
   if (unpinThreadIds.length === 0 && updates.length === 0) {
+    const reorderable = lookup.reorderableItemIdsByParentKey.get(toParentKey);
+    if (
+      fromParentKey === toParentKey &&
+      overId !== null &&
+      overId !== activeId &&
+      threads.length === 1 &&
+      reorderable?.includes(activeId) &&
+      reorderable.includes(overId)
+    ) {
+      return {
+        kind: "reorder-container",
+        activeId,
+        overId,
+        parentKey: toParentKey,
+      };
+    }
     return { kind: "unchanged", activeId, toParentKey };
   }
   return {
@@ -964,6 +1004,7 @@ function hasDropDecisionLanded(
           lookup.nestParentIdByItemId.get(threadId) === decision.parentThreadId,
       );
     case "reorder-pinned":
+    case "reorder-container":
     case "rejected":
     case "unchanged":
       return true;
@@ -1514,6 +1555,12 @@ export function useSectionThreadDnd({
           );
           break;
         }
+        case "reorder-container":
+          additionalContainers
+            ?.find((container) => container.parentKey === decision.parentKey)
+            ?.reorder?.onReorder(decision.activeId, decision.overId);
+          clearProjectedDrag();
+          return;
         case "reorder-pinned":
           handlePinnedDragEnd(event);
           clearProjectedDrag();
@@ -1527,6 +1574,7 @@ export function useSectionThreadDnd({
       setPendingDropDecision(decision);
     },
     [
+      additionalContainers,
       clearDropDwell,
       clearNestCandidate,
       clearProjectedDrag,

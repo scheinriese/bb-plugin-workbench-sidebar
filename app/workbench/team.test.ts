@@ -296,3 +296,90 @@ it("groups aliases into one project while retaining both work trees and all lead
   expect(web.project.threads.some((t) => t.id === "alias-work")).toBe(true);
   expect(web.project.threads.some((t) => t.id === "thr_checkout")).toBe(true);
 });
+
+it("normalizes saved member identities, appending new members in producer order", async () => {
+  const { resolveTeamMemberOrder } = await import("./team.js");
+  const { team } = teamFixture();
+  expect(resolveTeamMemberOrder(team, [])).toEqual([
+    "iris",
+    "developer",
+    "writer",
+    "olive",
+    "scout",
+  ]);
+  expect(
+    resolveTeamMemberOrder(team, [
+      "scout",
+      "example-departed",
+      "scout",
+      "nora",
+      "web-lead",
+      "olive",
+    ]),
+  ).toEqual(["scout", "olive", "iris", "developer", "writer"]);
+  const newMember = {
+    ...team.members[0]!,
+    memberId: "example-new",
+    threadId: "example-new-home",
+    order: -10,
+  };
+  team.members.push(newMember);
+  expect(resolveTeamMemberOrder(team, ["scout", "olive"])).toEqual([
+    "scout",
+    "olive",
+    "example-new",
+    "iris",
+    "developer",
+    "writer",
+  ]);
+});
+it("keeps member order across renames/home replacement and ignores non-member drags", async () => {
+  const { compareTeamMembers, reorderTeamMembers } = await import("./team.js");
+  const { team, threads } = teamFixture();
+  const homes = [
+    "thr_iris",
+    "thr_developer",
+    "thr_writer",
+    "thr_olive",
+    "thr_scout",
+  ];
+  expect(reorderTeamMembers(team, [], homes, "thr_scout", "thr_iris")).toEqual([
+    "scout",
+    "iris",
+    "developer",
+    "writer",
+    "olive",
+  ]);
+  expect(
+    reorderTeamMembers(team, [], homes, "thr_checkout", "thr_iris"),
+  ).toBeNull();
+  expect(
+    reorderTeamMembers(team, [], homes, "thr_iris", "thr_iris"),
+  ).toBeNull();
+  // Writer is temporarily Pinned/unavailable: retain her slot in the full order.
+  expect(
+    reorderTeamMembers(
+      team,
+      ["iris", "writer", "olive", "developer", "scout"],
+      homes.filter((id) => id !== "thr_writer"),
+      "thr_scout",
+      "thr_iris",
+    ),
+  ).toEqual(["scout", "writer", "iris", "olive", "developer"]);
+  const scout = team.members.find((m) => m.memberId === "scout")!;
+  scout.name = "Example renamed specialist";
+  scout.threadId = "example-replacement-home";
+  const replacement = makeSidebarThread({ id: scout.threadId });
+  const compare = compareTeamMembers(team, ["scout", "iris"]);
+  expect(
+    compare(replacement, threads.find((t) => t.id === "thr_iris")!),
+  ).toBeLessThan(0);
+  // No manual preference means exact producer ordering, including sparse ranks.
+  team.members.find((m) => m.memberId === "iris")!.order = 99;
+  expect(
+    compareTeamMembers(team)(
+      replacement,
+      threads.find((t) => t.id === "thr_iris")!,
+    ),
+  ).toBeLessThan(0);
+});

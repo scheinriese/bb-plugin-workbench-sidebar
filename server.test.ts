@@ -84,6 +84,47 @@ describe("thread-list preferences rpc", () => {
     ]);
   });
 
+  it("persists Team member identity order with the existing preference KV and realtime contract", async () => {
+    const { bb, harness } = setup();
+    await plugin(bb);
+    const value = ["example-specialist-b", "example-specialist-a"];
+    await expect(
+      harness.behavior.callRpc("setPreference", {
+        key: "teamMemberOrder",
+        value,
+        origin: "example-window",
+      }),
+    ).resolves.toEqual({ key: "teamMemberOrder", value });
+    await expect(
+      bb.storage.kv.get("preference:teamMemberOrder"),
+    ).resolves.toEqual(value);
+    await expect(
+      harness.behavior.callRpc("listPreferences", null),
+    ).resolves.toMatchObject({
+      preferences: { teamMemberOrder: value },
+    });
+    expect(harness.realtimeSignals).toContainEqual({
+      channel: "preferences",
+      payload: { key: "teamMemberOrder", value, origin: "example-window" },
+    });
+    for (const invalid of [
+      true,
+      [42],
+      [""],
+      Array(10_001).fill("example-member"),
+    ]) {
+      await expect(
+        harness.behavior.callRpc("setPreference", {
+          key: "teamMemberOrder",
+          value: invalid,
+        }),
+      ).rejects.toThrow(/Invalid value for teamMemberOrder/);
+    }
+    await expect(
+      bb.storage.kv.get("preference:teamMemberOrder"),
+    ).resolves.toEqual(value);
+  });
+
   it("rejects a value that fails the preference's schema and leaves storage alone", async () => {
     const { bb, harness } = setup();
     await plugin(bb);
