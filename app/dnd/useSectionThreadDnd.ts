@@ -102,11 +102,25 @@ export interface SectionThreadDndState {
   pinnedReorderPending: boolean;
 }
 
+// Render-only groups (Team) share the production drag session without becoming
+// native BB projects or custom sections. Ownership remains engine-derived.
+export interface SidebarThreadDndContainer {
+  parentKey: string;
+  projectId?: string;
+  items: readonly ProjectThreadItem[];
+  // Opt in only specific root rows; ordinary task and native sort semantics stay intact.
+  reorder?: {
+    itemIds: readonly string[];
+    onReorder: (activeId: string, overId: string) => void;
+  };
+}
+
 interface UseSectionThreadDndArgs {
   containerId: string;
   containerProjectId?: string;
   enabled: boolean;
   rootItems: readonly ProjectThreadItem[];
+  additionalContainers?: readonly SidebarThreadDndContainer[];
   topLevelSectionOrder: readonly SidebarSectionId[];
   onTopLevelSectionOrderChange: (order: SidebarSectionId[]) => void;
   onExpandThread?: (threadId: string) => void;
@@ -122,6 +136,8 @@ interface UseSectionThreadDndArgs {
 }
 
 interface SectionThreadDndLookup {
+  groupedParentKeys: Set<string>;
+  reorderableItemIdsByParentKey: Map<string, readonly string[]>;
   groupThreadsByItemId: Map<string, SidebarThread[]>;
   rootThreadIdsByItemId: Map<string, string[]>;
   pinnedThreadIds: string[];
@@ -156,6 +172,12 @@ export type SectionThreadDropDecision =
   | ({ kind: "nest"; parentThreadId: string } & SectionThreadDropChanges)
   | ({ kind: "pin" } & SectionThreadDropChanges)
   | { kind: "reorder-pinned"; activeId: string; overId: string }
+  | {
+      kind: "reorder-container";
+      activeId: string;
+      overId: string;
+      parentKey: string;
+    }
   | {
       kind: "rejected";
       activeId: string;
@@ -200,6 +222,7 @@ interface RetainedNestTarget {
 type RowDropState = SectionThreadNestTarget;
 
 interface CollectSectionThreadDndLookupOptions {
+  additionalContainers?: readonly SidebarThreadDndContainer[];
   groups?: boolean;
   containerProjectId?: string;
   pinnedRootItems?: readonly ProjectThreadItem[];
@@ -225,6 +248,8 @@ export function collectSectionThreadDndLookup(
   options: CollectSectionThreadDndLookupOptions = {},
 ): SectionThreadDndLookup {
   const lookup: SectionThreadDndLookup = {
+    groupedParentKeys: new Set(),
+    reorderableItemIdsByParentKey: new Map(),
     groupThreadsByItemId: new Map(),
     rootThreadIdsByItemId: new Map(),
     pinnedThreadIds: pinnedThreads.map((thread) => thread.id),
@@ -345,6 +370,24 @@ export function collectSectionThreadDndLookup(
     walk(options.pinnedRootItems, PINNED_THREAD_PARENT_KEY);
   }
   walk(items, containerId);
+  for (const container of options.additionalContainers ?? []) {
+    lookup.groupedParentKeys.add(container.parentKey);
+    lookup.sectionIdByParentKey.set(container.parentKey, null);
+    if (container.projectId !== undefined)
+      lookup.projectIdByParentKey.set(container.parentKey, container.projectId);
+    walk(container.items, container.parentKey);
+    if (container.reorder) {
+      const roots = new Set(
+        container.items.flatMap((item) =>
+          item.kind === "thread" ? [item.node.thread.id] : [],
+        ),
+      );
+      lookup.reorderableItemIdsByParentKey.set(
+        container.parentKey,
+        container.reorder.itemIds.filter((id) => roots.has(id)),
+      );
+    }
+  }
   return lookup;
 }
 
@@ -564,11 +607,12 @@ function resolveNestDecision(
       reason: "already-child",
     };
   }
-  const sectionId = options.groups
-    ? undefined
-    : parentKey === PINNED_THREAD_PARENT_KEY
-      ? (parentThread.sectionId ?? null)
-      : (lookup.sectionIdByParentKey.get(parentKey) ?? null);
+  const sectionId =
+    options.groups || lookup.groupedParentKeys.has(parentKey)
+      ? undefined
+      : parentKey === PINNED_THREAD_PARENT_KEY
+        ? (parentThread.sectionId ?? null)
+        : (lookup.sectionIdByParentKey.get(parentKey) ?? null);
   return {
     kind: "nest",
     activeId,
@@ -745,9 +789,10 @@ export function resolveSectionThreadDropDecision(
   }
 
   if (!lookup.sectionIdByParentKey.has(toParentKey)) return null;
-  const sectionId = options.groups
-    ? undefined
-    : (lookup.sectionIdByParentKey.get(toParentKey) ?? null);
+  const sectionId =
+    options.groups || lookup.groupedParentKeys.has(toParentKey)
+      ? undefined
+      : (lookup.sectionIdByParentKey.get(toParentKey) ?? null);
   const unpinThreadIds = getPinnedThreadIds(threads);
   const updates = threads.flatMap((thread): SectionThreadUpdate[] => {
     const detach = lookup.nestParentIdByItemId.has(thread.id);
@@ -761,6 +806,22 @@ export function resolveSectionThreadDropDecision(
     return detach ? [{ threadId: thread.id, parentThreadId: null }] : [];
   });
   if (unpinThreadIds.length === 0 && updates.length === 0) {
+    const reorderable = lookup.reorderableItemIdsByParentKey.get(toParentKey);
+    if (
+      fromParentKey === toParentKey &&
+      overId !== null &&
+      overId !== activeId &&
+      threads.length === 1 &&
+      reorderable?.includes(activeId) &&
+      reorderable.includes(overId)
+    ) {
+      return {
+        kind: "reorder-container",
+        activeId,
+        overId,
+        parentKey: toParentKey,
+      };
+    }
     return { kind: "unchanged", activeId, toParentKey };
   }
   return {
@@ -943,6 +1004,7 @@ function hasDropDecisionLanded(
           lookup.nestParentIdByItemId.get(threadId) === decision.parentThreadId,
       );
     case "reorder-pinned":
+    case "reorder-container":
     case "rejected":
     case "unchanged":
       return true;
@@ -954,6 +1016,7 @@ export function useSectionThreadDnd({
   containerProjectId,
   enabled,
   rootItems,
+  additionalContainers,
   topLevelSectionOrder,
   onTopLevelSectionOrderChange,
   onExpandThread,
@@ -971,9 +1034,10 @@ export function useSectionThreadDnd({
         containerId,
         pinnedThreads,
         pinnedRootNodes,
-        { groups, pinnedRootItems, containerProjectId },
+        { groups, pinnedRootItems, containerProjectId, additionalContainers },
       ),
     [
+      additionalContainers,
       containerId,
       containerProjectId,
       groups,
@@ -1491,6 +1555,12 @@ export function useSectionThreadDnd({
           );
           break;
         }
+        case "reorder-container":
+          additionalContainers
+            ?.find((container) => container.parentKey === decision.parentKey)
+            ?.reorder?.onReorder(decision.activeId, decision.overId);
+          clearProjectedDrag();
+          return;
         case "reorder-pinned":
           handlePinnedDragEnd(event);
           clearProjectedDrag();
@@ -1504,6 +1574,7 @@ export function useSectionThreadDnd({
       setPendingDropDecision(decision);
     },
     [
+      additionalContainers,
       clearDropDwell,
       clearNestCandidate,
       clearProjectedDrag,

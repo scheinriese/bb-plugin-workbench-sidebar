@@ -1,6 +1,19 @@
+import { useTeamState } from "../workbench/BoatState.js";
+import { TeamBlock } from "../workbench/TeamBlock.js";
+import {
+  resolveTeamProjects,
+  groupTeamProjects,
+  partitionTeamThreads,
+  compareTeamMembers,
+  reorderTeamMembers,
+  teamSectionId,
+  TEAM_CHIEF_PARENT_KEY,
+  TEAM_MEMBERS_PARENT_KEY,
+} from "../workbench/team.js";
 import { useOrderHold, holdComparator } from "../workbench/OrderHold.js";
 import { firstRollupCrossings } from "../workbench/auto-collapse.js";
 import {
+  teamMemberOrderAtom,
   collapsedThreadIdsAtom,
   rollupSeenThreadIdsAtom,
 } from "../preferences/atoms.js";
@@ -45,7 +58,10 @@ import {
   type ProjectThreadNode,
 } from "../model/project-thread-groups.js";
 import { getCollapsedChildActivity } from "../model/thread-activity.js";
-import { useSectionThreadDnd } from "../dnd/useSectionThreadDnd.js";
+import {
+  useSectionThreadDnd,
+  type SidebarThreadDndContainer,
+} from "../dnd/useSectionThreadDnd.js";
 import { useNestDropPreview } from "../dnd/useNestDropPreview.js";
 import {
   getErrorCode,
@@ -391,6 +407,8 @@ export function ProjectListShell({ children }: ProjectListShellProps) {
 }
 
 interface BuiltInSectionRenderState {
+  leading?: ReactNode;
+  additionalContainers?: readonly SidebarThreadDndContainer[];
   collapsedSectionIds: ReadonlySet<CollapsibleSidebarSectionId>;
   onToggleCollapsed: (id: CollapsibleSidebarSectionId) => void;
   showPinnedSection: boolean;
@@ -452,6 +470,7 @@ function buildGroupSectionItem(
 
 function useGroupedModeThreadDnd({
   containerProjectId,
+  additionalContainers,
   collapsedThreadIds,
   compareThreads,
   onToggleThreadCollapsed,
@@ -462,6 +481,7 @@ function useGroupedModeThreadDnd({
   threads,
 }: {
   containerProjectId?: string;
+  additionalContainers?: readonly SidebarThreadDndContainer[];
   collapsedThreadIds: Set<string>;
   compareThreads: ThreadComparator;
   onToggleThreadCollapsed: ToggleCollapsedId;
@@ -484,6 +504,7 @@ function useGroupedModeThreadDnd({
     containerProjectId,
     enabled: true,
     rootItems,
+    additionalContainers,
     topLevelSectionOrder: order,
     onTopLevelSectionOrderChange: onOrderChange,
     onExpandThread: expandThread,
@@ -499,7 +520,12 @@ function useGroupedModeThreadDnd({
     pinnedRootNodes: pinned.pinnedRootNodes,
     sectionDnd: threadDnd,
     sections: EMPTY_SECTION_DEFINITIONS,
-    threads,
+    threads: [
+      ...threads,
+      ...(additionalContainers ?? []).flatMap((c) =>
+        getProjectThreadItemDescendants(c.items),
+      ),
+    ],
   });
 }
 
@@ -524,6 +550,8 @@ interface ProjectModeSectionsProps
 }
 
 function ProjectModeSections({
+  leading,
+  additionalContainers,
   collapsedEnvironmentIds,
   collapsedSectionIds,
   collapsedThreadIds,
@@ -666,6 +694,7 @@ function ProjectModeSections({
     [effectivePinnedThreadIds, threads],
   );
   const threadDnd = useGroupedModeThreadDnd({
+    additionalContainers,
     containerProjectId: personalProjectId ?? undefined,
     collapsedThreadIds,
     compareThreads,
@@ -776,7 +805,11 @@ function ProjectModeSections({
       label="Projects"
       selectedThreadId={selectedThreadId}
     >
-      <ReorderableSidebarSectionOrderList order={order} threadDnd={threadDnd}>
+      <ReorderableSidebarSectionOrderList
+        order={order}
+        threadDnd={threadDnd}
+        leading={leading}
+      >
         {(sectionId, consumeClickSuppression) => {
           const builtInSection = renderBuiltInSidebarSection({
             sectionId,
@@ -855,6 +888,8 @@ interface SectionModeSectionsProps extends BuiltInSectionRenderState {
 }
 
 function SectionModeSections({
+  leading,
+  additionalContainers,
   collapsedEnvironmentIds,
   collapsedSectionIds,
   collapsedThreadIds,
@@ -903,6 +938,8 @@ function SectionModeSections({
 
   return (
     <ChronologicalSectionThreadSections
+      leading={leading}
+      additionalContainers={additionalContainers}
       threadListState={threadListState}
       compareThreads={compareThreads}
       sections={sections}
@@ -1002,6 +1039,8 @@ function MachineSidebarSection({
 }
 
 export function MachineModeSections({
+  leading,
+  additionalContainers,
   collapsedEnvironmentIds,
   collapsedSectionIds,
   collapsedThreadIds,
@@ -1138,6 +1177,7 @@ export function MachineModeSections({
     [allThreadItems, machineGroups],
   );
   const threadDnd = useGroupedModeThreadDnd({
+    additionalContainers,
     collapsedThreadIds,
     compareThreads,
     onToggleThreadCollapsed,
@@ -1235,7 +1275,11 @@ export function MachineModeSections({
       label="Machines"
       selectedThreadId={selectedThreadId}
     >
-      <ReorderableSidebarSectionOrderList order={order} threadDnd={threadDnd}>
+      <ReorderableSidebarSectionOrderList
+        order={order}
+        threadDnd={threadDnd}
+        leading={leading}
+      >
         {(sectionId, consumeClickSuppression) => {
           const builtInSection = renderBuiltInSidebarSection({
             sectionId,
@@ -1321,9 +1365,88 @@ function ProjectListComponent({
   const { status, sections, projects, personalProject, archived } =
     useSidebarData();
   const personalProjectId = personalProject?.id ?? null;
-  const threads = useMemo<SidebarThread[]>(
-    () => projects.flatMap((project) => project.threads),
-    [projects],
+  const team = useTeamState();
+  const [teamMemberOrder, setTeamMemberOrder] = useAtom(teamMemberOrderAtom);
+  const resolvedProjects = useMemo(
+    () => resolveTeamProjects(team, projects),
+    [team, projects],
+  );
+  const placementTeam = useMemo(
+    () =>
+      team
+        ? { ...team, projects: resolvedProjects.map((p) => p.teamProject) }
+        : undefined,
+    [team, resolvedProjects],
+  );
+  const nativeLeadIds = useMemo(() => {
+    const resolvedIds = new Set(
+      resolvedProjects.map((p) => p.teamProject.leadThreadId),
+    );
+    return new Set(
+      (team?.projects ?? [])
+        .map((p) => p.leadThreadId)
+        .filter((id) => !resolvedIds.has(id)),
+    );
+  }, [team, resolvedProjects]);
+  const teamPartition = useMemo(
+    () =>
+      partitionTeamThreads(
+        projects.flatMap((project) => project.threads),
+        placementTeam,
+        nativeLeadIds,
+      ),
+    [projects, placementTeam, nativeLeadIds],
+  );
+  const groupThreadsByEnvironment = useAtomValue(
+    sidebarGroupThreadsByEnvironmentAtom,
+  );
+  // Compute pins before hiding either placement: member work and descendants
+  // must use the same Pinned tree and exclusion IDs as native/project work.
+  const allPlacedThreads = useMemo(
+    () => [...teamPartition.sections, ...teamPartition.members],
+    [teamPartition],
+  );
+  const pinnedSidebarState = useMemo(
+    () =>
+      buildPinnedSidebarState({
+        groupEnvironmentThreads: groupThreadsByEnvironment,
+        threads: allPlacedThreads,
+      }),
+    [groupThreadsByEnvironment, allPlacedThreads],
+  );
+  const teamPinnedIds = pinnedSidebarState.effectivePinnedThreadIds;
+  const teamMemberThreads = useMemo(
+    () => teamPartition.members.filter((t) => !teamPinnedIds.has(t.id)),
+    [teamPartition, teamPinnedIds],
+  );
+  const teamProjects = useMemo(
+    () =>
+      groupTeamProjects(
+        resolvedProjects,
+        teamPartition.sections,
+        teamPinnedIds,
+      ),
+    [resolvedProjects, teamPartition, teamPinnedIds],
+  );
+  const renderedTeamLeads = useMemo(
+    () => new Set(teamProjects.flatMap((p) => p.leadThreadIds)),
+    [teamProjects],
+  );
+  const threads = useMemo(
+    () =>
+      teamPartition.sections.filter(
+        (t) =>
+          !t.workbenchTeamLeadThreadId ||
+          !renderedTeamLeads.has(t.workbenchTeamLeadThreadId) ||
+          teamPinnedIds.has(t.id),
+      ),
+    [teamPartition, teamPinnedIds, renderedTeamLeads],
+  );
+  // Native project groups must remain available for the owner's ordinary chats.
+  const ordinaryProjects = projects;
+  const rollupThreads = useMemo(
+    () => (team ? projects.flatMap((p) => p.threads) : threads),
+    [team, projects, threads],
   );
   const preferencesReady = usePreferencesReady();
   const threadListStatus = toThreadListStatus(status);
@@ -1550,9 +1673,6 @@ function ProjectListComponent({
   const isSectionDisplayOptionsOpen = (sectionId: SidebarSectionId) =>
     openSidebarMenu === `displayOptions:${sectionId}`;
   const organizationMode = useAtomValue(sidebarOrganizationModeAtom);
-  const groupThreadsByEnvironment = useAtomValue(
-    sidebarGroupThreadsByEnvironmentAtom,
-  );
   const [chronologicalSort, setChronologicalSort] = useAtom(
     sidebarChronologicalSortAtom,
   );
@@ -1564,12 +1684,12 @@ function ProjectListComponent({
   const setRollupCollapsed = useSetAtom(collapsedThreadIdsAtom);
   useEffect(() => {
     if (heldOrder || !preferencesReady) return;
-    const ids = firstRollupCrossings(threads, rollupSeen);
+    const ids = firstRollupCrossings(rollupThreads, rollupSeen);
     if (!ids.length) return;
     setRollupSeen((current) => [...new Set([...current, ...ids])]);
     setRollupCollapsed((current) => [...new Set([...current, ...ids])]);
   }, [
-    threads,
+    rollupThreads,
     rollupSeen,
     heldOrder,
     preferencesReady,
@@ -1586,7 +1706,7 @@ function ProjectListComponent({
     collapsedThreadIds,
     toggleThreadCollapsed,
   } = useReadStatusGrouping({
-    threads,
+    threads: allPlacedThreads,
     selectedThreadId,
     comparator: baseThreadComparator,
   });
@@ -1626,14 +1746,6 @@ function ProjectListComponent({
       setChronologicalSort("updated");
     }
   }, [chronologicalSort, setChronologicalSort]);
-  const pinnedSidebarState = useMemo(
-    () =>
-      buildPinnedSidebarState({
-        groupEnvironmentThreads: groupThreadsByEnvironment,
-        threads,
-      }),
-    [groupThreadsByEnvironment, threads],
-  );
   const pinnedRootThreads = useMemo(
     () => pinnedSidebarState.rootNodes.map((node) => node.thread),
     [pinnedSidebarState.rootNodes],
@@ -1674,7 +1786,7 @@ function ProjectListComponent({
       onReorderPinnedRoot={handleReorderPinnedRoot}
     />
   );
-  const pinnedSectionThreads = threads.filter(
+  const pinnedSectionThreads = allPlacedThreads.filter(
     (thread) =>
       pinnedSidebarState.effectivePinnedThreadIds.has(thread.id) &&
       isSidebarProjectThread(thread),
@@ -1719,6 +1831,70 @@ function ProjectListComponent({
     </ConfirmDeleteDialog>
   );
 
+  const teamDndContainers = useMemo<SidebarThreadDndContainer[]>(() => {
+    if (!team) return [];
+    const memberItems = buildProjectThreadGroups(
+      teamMemberThreads.filter((t) => t.id !== team.lead?.threadId),
+      compareTeamMembers(team, teamMemberOrder),
+      groupThreadsByEnvironment,
+    );
+    const homeIds = new Set(
+      team.members
+        .filter((m) => m.kind !== "project-lead")
+        .map((m) => m.threadId),
+    );
+    const reorderableIds = memberItems.flatMap((item) =>
+      item.kind === "thread" && homeIds.has(item.node.thread.id)
+        ? [item.node.thread.id]
+        : [],
+    );
+    return [
+      {
+        parentKey: TEAM_CHIEF_PARENT_KEY,
+        items: buildProjectThreadGroups(
+          teamMemberThreads.filter((t) => t.id === team.lead?.threadId),
+          sidebarThreadComparator,
+          groupThreadsByEnvironment,
+        ),
+      },
+      {
+        parentKey: TEAM_MEMBERS_PARENT_KEY,
+        items: memberItems,
+        reorder: {
+          itemIds: reorderableIds,
+          onReorder: (activeId, overId) =>
+            setTeamMemberOrder(
+              (current) =>
+                reorderTeamMembers(
+                  team,
+                  current,
+                  reorderableIds,
+                  activeId,
+                  overId,
+                ) ?? current,
+            ),
+        },
+      },
+      ...teamProjects.map(({ project, teamProject }) => ({
+        parentKey: teamSectionId(teamProject.leadThreadId),
+        projectId: project.id,
+        items: buildProjectThreadGroups(
+          project.threads,
+          sidebarThreadComparator,
+          groupThreadsByEnvironment,
+        ),
+      })),
+    ];
+  }, [
+    team,
+    teamMemberOrder,
+    setTeamMemberOrder,
+    teamMemberThreads,
+    teamProjects,
+    sidebarThreadComparator,
+    groupThreadsByEnvironment,
+  ]);
+
   if (threadListStatus === "loading" || !preferencesReady) {
     return (
       <ProjectListShell>
@@ -1726,6 +1902,25 @@ function ProjectListComponent({
       </ProjectListShell>
     );
   }
+
+  const teamContent = (
+    <TeamBlock
+      memberOrder={teamMemberOrder}
+      onCreateProjectThread={handleCreateProjectThread}
+      projects={teamProjects}
+      threads={teamMemberThreads}
+      onNavigate={onProjectSelect}
+      treeProps={{
+        selectedThreadId,
+        collapsedThreadIds,
+        collapsedEnvironmentIds,
+        compareThreads: sidebarThreadComparator,
+        onProjectSelect,
+        onToggleThreadCollapsed: toggleThreadCollapsed,
+        onToggleEnvironmentCollapsed: toggleEnvironmentCollapsed,
+      }}
+    />
+  );
 
   const content = (
     <SidebarHeaderActionsProvider
@@ -1740,6 +1935,8 @@ function ProjectListComponent({
           mode={organizationMode}
           renderMachine={() => (
             <MachineModeSections
+              leading={teamContent}
+              additionalContainers={teamDndContainers}
               threads={threads}
               effectivePinnedThreadIds={
                 pinnedSidebarState.effectivePinnedThreadIds
@@ -1769,6 +1966,8 @@ function ProjectListComponent({
           )}
           renderChronological={() => (
             <SectionModeSections
+              leading={teamContent}
+              additionalContainers={teamDndContainers}
               threads={threads}
               effectivePinnedThreadIds={
                 pinnedSidebarState.effectivePinnedThreadIds
@@ -1799,8 +1998,10 @@ function ProjectListComponent({
           )}
           renderProject={() => (
             <ProjectModeSections
+              leading={teamContent}
+              additionalContainers={teamDndContainers}
               personalProjectId={personalProjectId}
-              projects={projects}
+              projects={ordinaryProjects}
               threads={threads}
               effectivePinnedThreadIds={
                 pinnedSidebarState.effectivePinnedThreadIds

@@ -84,6 +84,47 @@ describe("thread-list preferences rpc", () => {
     ]);
   });
 
+  it("persists Team member identity order with the existing preference KV and realtime contract", async () => {
+    const { bb, harness } = setup();
+    await plugin(bb);
+    const value = ["example-specialist-b", "example-specialist-a"];
+    await expect(
+      harness.behavior.callRpc("setPreference", {
+        key: "teamMemberOrder",
+        value,
+        origin: "example-window",
+      }),
+    ).resolves.toEqual({ key: "teamMemberOrder", value });
+    await expect(
+      bb.storage.kv.get("preference:teamMemberOrder"),
+    ).resolves.toEqual(value);
+    await expect(
+      harness.behavior.callRpc("listPreferences", null),
+    ).resolves.toMatchObject({
+      preferences: { teamMemberOrder: value },
+    });
+    expect(harness.realtimeSignals).toContainEqual({
+      channel: "preferences",
+      payload: { key: "teamMemberOrder", value, origin: "example-window" },
+    });
+    for (const invalid of [
+      true,
+      [42],
+      [""],
+      Array(10_001).fill("example-member"),
+    ]) {
+      await expect(
+        harness.behavior.callRpc("setPreference", {
+          key: "teamMemberOrder",
+          value: invalid,
+        }),
+      ).rejects.toThrow(/Invalid value for teamMemberOrder/);
+    }
+    await expect(
+      bb.storage.kv.get("preference:teamMemberOrder"),
+    ).resolves.toEqual(value);
+  });
+
   it("rejects a value that fails the preference's schema and leaves storage alone", async () => {
     const { bb, harness } = setup();
     await plugin(bb);
@@ -387,4 +428,13 @@ describe("Workbench opened-thread record",()=>{
   await expect(harness.behavior.callRpc("markThreadsSeen",{threadIds:Array(2001).fill("t")})).rejects.toThrow();
  });
  it("keeps opened state below the SDK KV byte limit",async()=>{const{bb,harness}=setup();await plugin(bb);await harness.behavior.callRpc("markThreadsSeen",{threadIds:Array.from({length:2000},(_,i)=>`${i}-`+"x".repeat(1000))});const result=await harness.behavior.callRpc("seenThreads",null);expect(Buffer.byteLength(JSON.stringify(result),"utf8")).toBeLessThan(201_000);});
+});
+
+it('serves only the bounded bundled chief artwork as inert image URIs', async () => {
+  const { bb, harness } = setup(); await plugin(bb);
+  const images = await harness.behavior.callRpc('teamArtwork', null) as Record<string, string>;
+  expect(Object.keys(images)).toHaveLength(32);
+  expect(images['h3/face-nora-idle-dark']).toMatch(/^data:image\/svg\+xml;base64,/);
+  expect(Object.keys(images).every(key => /^h[23]\/face-nora-/.test(key))).toBe(true);
+  expect(Object.values(images).every(value => value.length <= 12000)).toBe(true);
 });
