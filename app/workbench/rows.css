@@ -680,7 +680,7 @@ html:not(.dark) .wb-list .wb-news-arrived .wb-title {
 .wb-team-dock > span { position: absolute; top: 0; width: 18px; height: 18px; border-radius: 50%; background: #262626; }
 .wb-your-move { overflow: hidden; white-space: nowrap; flex-shrink: 0; font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; justify-content: center; height: 20px; min-width: 22px; padding: 0 7px; box-sizing: border-box; border-radius: 10px; background: #f0b135; color: #151515; font-size: 12px; font-weight: 700; text-decoration: none; }
 .wb-your-move span { animation: wb-count-in 160ms cubic-bezier(.2,.8,.2,1); }
-.wb-your-move:focus-visible, .wb-team-heading:focus-visible, .wb-team-project-label:focus-visible { outline: 2px solid var(--sidebar-ring, #6e9be8); outline-offset: 2px; }
+.wb-your-move:focus-visible, .wb-team-heading:focus-visible, .wb-team-project-label:focus-visible, .wb-chief-unavailable:focus-visible { outline: 2px solid var(--sidebar-ring, #6e9be8); outline-offset: 2px; }
 .wb-team-heading { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 10px; color: var(--muted-foreground, #b7b7b7); font-size: 12px; text-align: left; cursor: pointer; }
 .wb-team-project { margin-top: 12px; }
 .wb-team-project-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; text-decoration: none; color: inherit; }
@@ -720,11 +720,13 @@ html:not(.dark) .wb-list .wb-news-arrived .wb-title {
 .wb-chief-draft { color: #a8a8a8; font-size: 11px; }
 .wb-team-chief:has(.wb-chief-draft) .wb-chief-role { display: none; }
 :root:not(.dark) .wb-chief-draft { color: #525252; }
-.wb-chief-unavailable { display: flex; flex-direction: column; justify-content: center; gap: 3px; min-height: 62px; padding: 8px 76px 8px 14px; font-size: 13px; color: #a8a8a8; }
+.wb-chief-unavailable { display: flex; flex-direction: column; justify-content: center; gap: 3px; min-height: 62px; padding: 8px 76px 8px 14px; border-radius: 10px; font-size: 13px; color: #a8a8a8; text-decoration: none; }
+.wb-chief-unavailable:hover { color: #ededed; }
 .wb-chief-unavailable span { font-size: 12px; }
 .wb-generated-face { position: relative; }
 .wb-generated-face .wb-generated-glyph { position: absolute; left: 5px; top: 6px; width: 7px; height: 7px; color: white; }
 :root:not(.dark) .wb-chief-unavailable { color: #525252; }
+:root:not(.dark) .wb-chief-unavailable:hover { color: #262626; }
 .wb-team-face img { display: block; width: 100%; height: 100%; }
 .wb-team-avatar[data-system=calm] .wb-generated-glyph { color: var(--wb-title, #c1c1c1); }
 

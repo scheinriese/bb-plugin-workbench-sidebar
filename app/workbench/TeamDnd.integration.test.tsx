@@ -163,7 +163,8 @@ async function mount(
       },
     },
   );
-  await screen.findByLabelText(
+  // A pinned chief also keeps her link-only tile row.
+  await screen.findAllByLabelText(
     enabled ? "Open Nora, chief of staff" : "Open Nora",
   );
   await waitFor(() =>
@@ -289,9 +290,13 @@ it.each(modes)(
       "example-native-child",
     ];
     for (const id of ids) {
-      const rows = document.querySelectorAll(
-        `[data-sidebar-thread-id="${id}"]`,
+      const all = Array.from(
+        document.querySelectorAll(`[data-sidebar-thread-id="${id}"]`),
       );
+      // Nora's tile is her identity, not a placement: it keeps one extra,
+      // link-only row. Every other pin is drawn once, in Pinned.
+      const rows = all.filter((row) => !row.closest(".wb-chief-tile"));
+      expect(all.length - rows.length, id).toBe(id === "thr_nora" ? 1 : 0);
       expect(rows, id).toHaveLength(1);
       expect(
         screen
@@ -308,6 +313,51 @@ it.each(modes)(
     await waitFor(() =>
       expect(reorderPinned).toHaveBeenCalledWith(
         expect.objectContaining({ threadId: "example-member-work" }),
+      ),
+    );
+    expect(
+      setPreference.mock.calls.filter(
+        ([v]) => (v as { key: string }).key === "teamMemberOrder",
+      ),
+    ).toHaveLength(0);
+  },
+);
+it.each(modes)(
+  "keeps a pinned chief's drag identity in Pinned while her tile only links (%s)",
+  async (mode) => {
+    const { reorderPinned, setPreference } = await mount(mode, true, true);
+    const pinned = screen
+      .getByRole("button", { name: "Collapse Pinned section" })
+      .closest("[data-sidebar-sticky-group]")!;
+    const container = (selector: string) =>
+      document.querySelector(selector)!.closest("[data-sidebar-rename-row]")!;
+    const tileRow = container(
+      '.wb-chief-tile [data-sidebar-thread-id="thr_nora"]',
+    );
+    const pinnedRow = Array.from(
+      pinned.querySelectorAll('[data-sidebar-thread-id="thr_nora"]'),
+    );
+    expect(pinnedRow).toHaveLength(1);
+    // Only the Pinned row carries sortable bindings and registrations.
+    expect(
+      pinnedRow[0]!
+        .closest("[data-sidebar-rename-row]")!
+        .getAttribute("aria-roledescription"),
+    ).toBe("sortable");
+    expect(tileRow.hasAttribute("aria-roledescription")).toBe(false);
+    registered("thr_nora");
+    const draggable = observed.context!.draggableNodes.get("thr_nora")!;
+    expect(pinned.contains(draggable.node.current)).toBe(true);
+    const nestTarget = observed.context!.droppableContainers.get(
+      getSidebarThreadRowDroppableId("thr_nora"),
+    )!;
+    expect(pinned.contains(nestTarget.node.current)).toBe(true);
+    expect(tileRow.contains(nestTarget.node.current)).toBe(false);
+    await start("thr_nora");
+    await end("thr_nora", "example-native");
+    await waitFor(() =>
+      expect(reorderPinned).toHaveBeenCalledWith(
+        expect.objectContaining({ threadId: "thr_nora" }),
       ),
     );
     expect(

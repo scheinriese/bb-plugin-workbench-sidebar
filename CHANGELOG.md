@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Team: the chief's tile opens her chat again when her thread is pinned. Her pin stays in Pinned, which keeps drag, nesting and pin order; the tile copy is a plain link to the same chat.
+- Team: when the chief's thread is not loaded, her tile still opens her chat, or Team Today when no chief thread is known.
+
 ## 0.1.3
 
 - Keep the Codex provider logo readable when its thread is selected in light mode, including while its activity ring is spinning.
