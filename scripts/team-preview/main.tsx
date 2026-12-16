@@ -23,7 +23,7 @@ const enabled = !params.has("off");
 document.documentElement.classList.toggle("dark", !light);
 document.body.dataset.phone = String(phone);
 document.getElementById("controls")!.innerHTML =
-  `<strong>Team fixture · ${morning ? "09:00" : "14:30"}</strong><a href="?time=09:00">09:00</a><a href="?time=14:30">14:30</a><a href="?light">Light</a><a href="?phone">Phone drawer</a><a href="?calm">H2 · Calm faces</a>`;
+  `<strong>Team fixture · ${morning ? "09:00" : "14:30"}</strong><a href="?time=09:00">09:00</a><a href="?time=14:30">14:30</a><a href="?light">Light</a><a href="?phone">Phone drawer</a><a href="?calm">H2 · Calm faces</a><a href="?pinnedChief">Nora pinned</a><a href="?missingChief">Nora not loaded</a>`;
 installTestPluginRuntime();
 setPreferencesMirrorStorageForTest(null);
 const app = await loadPluginApp(() => import("../../app.js"));
@@ -96,6 +96,20 @@ if (params.has("review")) {
     secondLine: null,
   });
 }
+if (params.has("pinnedChief")) {
+  const chief = fixture.threads.find(
+    (t) => t.id === fixture.team.lead!.threadId,
+  )!;
+  chief.isPinned = true;
+  chief.pinnedAt = 20;
+}
+if (params.has("noChief")) {
+  fixture.threads.splice(
+    fixture.threads.findIndex((t) => t.id === fixture.team.lead!.threadId),
+    1,
+  );
+  fixture.team.lead = null;
+}
 if (params.has("missingChief"))
   fixture.threads.splice(
     fixture.threads.findIndex((t) => t.id === fixture.team.lead!.threadId),
@@ -153,3 +167,16 @@ const rendered = renderSlot(
   },
 );
 document.getElementById("sidebar")!.append(rendered.container);
+// bb's host routes plain sidebar links; keep this fixture page in place and
+// show where a click would go (SDK navigation calls or the link's href).
+document.getElementById("sidebar")!.addEventListener("click", (event) => {
+  const link = (event.target as Element).closest?.("a[href]");
+  if (!link) return;
+  const call = event.defaultPrevented
+    ? rendered.inspection.navigateCalls.at(-1)
+    : undefined;
+  event.preventDefault();
+  document.getElementById("route")!.textContent = call
+    ? `Opened via SDK: ${JSON.stringify(call)}`
+    : `Opened link: ${link.getAttribute("href")}`;
+});

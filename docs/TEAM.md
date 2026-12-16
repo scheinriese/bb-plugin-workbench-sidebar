@@ -164,6 +164,11 @@ ask marker when the engine supplies a `needs-you` preview with attention tone;
 neutral blocked-task asks and `unread.cards` alone never add duplicate markers.
 The chief tile opens the existing native home-chat link for `lead.threadId`,
 matching the engine's `navigate.toThread(chief.homeThreadId)` destination.
+The tile is her identity, not a list placement, so it keeps opening her chat
+when her home is pinned. Pinned still shows her home row and owns its drag,
+nest-drop and pin-order registrations; the tile's copy is a plain link with no
+drag bindings. While her home thread is not loaded, the tile's fallback still
+links to `lead.threadId`, or to Team Today when there is no lead.
 
 ## Time display
 
@@ -240,6 +245,8 @@ __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=.on.boat.dev \
 ```
 
 Open `/`, `/?time=09:00`, `/?light`, `/?phone`, `/?calm`, or `/?off` on the preview host.
+`/?pinnedChief`, `/?missingChief` and `/?noChief` show the chief tile with her
+home pinned, not loaded, or without a lead.
 Its surrounding chrome and named icon stand-ins are preview-only. Fictional
 fixtures come from `EXAMPLE-DAY.md` (14:30 Nora preview follows the later
 latest-line decision). Live installation screenshots remain operator-owned.
