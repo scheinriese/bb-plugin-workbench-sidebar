@@ -484,6 +484,56 @@ it.each(["chronological", "project", "machine"] as const)(
     ).toBeNull();
   },
 );
+it("opens the chief's chat from the fallback when her home is not loaded", async () => {
+  const { inspection, onNavigate } = await mount({
+    modify: (f) => {
+      f.threads.splice(
+        f.threads.findIndex((t) => t.id === f.team.lead!.threadId),
+        1,
+      );
+    },
+  });
+  const fallback = await screen.findByLabelText("Open Nora, chief of staff");
+  expect(fallback.classList.contains("wb-chief-unavailable")).toBe(true);
+  expect(fallback.tagName).toBe("A");
+  expect(fallback.textContent).toBe("NoraYour move");
+  expect(fallback.getAttribute("href")).toBe(
+    "/projects/personal/threads/thr_nora",
+  );
+  fireEvent.click(fallback);
+  expect(inspection.navigateCalls).toContainEqual({
+    method: "toThread",
+    threadId: "thr_nora",
+  });
+  expect(onNavigate).toHaveBeenCalledOnce();
+});
+it("opens Team Today from the fallback when no chief home is known", async () => {
+  const { inspection, onNavigate } = await mount({
+    modify: (f) => {
+      f.team.lead = null;
+      f.threads.splice(
+        f.threads.findIndex((t) => t.id === "thr_nora"),
+        1,
+      );
+      f.team.hideFromSections = f.team.hideFromSections.filter(
+        (id) => id !== "thr_nora",
+      );
+    },
+  });
+  const fallback = await screen.findByLabelText("Open Team Today");
+  expect(fallback.classList.contains("wb-chief-unavailable")).toBe(true);
+  expect(fallback.getAttribute("href")).toBe("/plugins/boat/cloud-agents");
+  fireEvent.click(fallback);
+  expect(inspection.navigateCalls).toContainEqual({
+    method: "toPluginPanel",
+    path: "cloud-agents",
+    options: { subPath: "" },
+  });
+  expect(inspection.navigateCalls.some((c) => c.method === "toThread")).toBe(
+    false,
+  );
+  expect(onNavigate).toHaveBeenCalledOnce();
+});
 it.each([false, true])(
   "preserves the orange ring and tooltip-free second line on unrelated Boat rows (Team=%s)",
   async (enabled) => {

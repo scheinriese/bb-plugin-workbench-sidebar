@@ -28,6 +28,7 @@ import {
 import type { TeamSidebarDto } from "../../shared/boat-sidebar.js";
 import type { SidebarSectionId } from "../model/sidebar-section-id.js";
 
+const TEAM_TODAY_HREF = "/plugins/boat/cloud-agents";
 const CHIEF_LINK_ROW_OPTIONS: ThreadRowOptions = {
   kind: "default",
   depth: 0,
@@ -152,10 +153,7 @@ export function TeamBlock({
             data-has-count={team.yourMove.count > 0 || undefined}
           >
             {chief === undefined ? (
-              <div className="wb-chief-unavailable">
-                {team.lead?.name ?? "Team"}
-                <span>Your move</span>
-              </div>
+              <ChiefUnavailableLink lead={team.lead} onNavigate={onNavigate} />
             ) : chiefPinned ? (
               // Her Pinned row owns the drag and nest-drop registrations for
               // this thread id; this copy stays a plain link so they never
@@ -181,7 +179,7 @@ export function TeamBlock({
               <div className="wb-chief-trailing">
                 <a
                   className="wb-your-move"
-                  href="/plugins/boat/cloud-agents"
+                  href={TEAM_TODAY_HREF}
                   onClick={(event) => {
                     event.preventDefault();
                     navigate.toPluginPanel("cloud-agents", {
@@ -269,5 +267,39 @@ export function TeamBlock({
         <ThreadListMore />
       </section>
     </ThreadListVisibility>
+  );
+}
+
+/** Shown while the chief's home thread is not in the sidebar data. It still
+ * opens her chat when the producer names it, otherwise Team Today. */
+function ChiefUnavailableLink({
+  lead,
+  onNavigate,
+}: {
+  lead: TeamSidebarDto["lead"];
+  onNavigate?: () => void;
+}) {
+  const navigate = useBbNavigate();
+  return (
+    <a
+      className="wb-chief-unavailable"
+      href={
+        lead
+          ? `/projects/${encodeURIComponent(lead.bbProjectId)}/threads/${encodeURIComponent(lead.threadId)}`
+          : TEAM_TODAY_HREF
+      }
+      onClick={(event) => {
+        event.preventDefault();
+        if (lead) navigate.toThread(lead.threadId);
+        else navigate.toPluginPanel("cloud-agents", { subPath: "" });
+        onNavigate?.();
+      }}
+      aria-label={
+        lead ? `Open ${lead.name}, chief of staff` : "Open Team Today"
+      }
+    >
+      {lead?.name ?? "Team"}
+      <span>Your move</span>
+    </a>
   );
 }
