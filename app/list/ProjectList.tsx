@@ -1419,6 +1419,16 @@ function ProjectListComponent({
     () => teamPartition.members.filter((t) => !teamPinnedIds.has(t.id)),
     [teamPartition, teamPinnedIds],
   );
+  // The chief tile is an identity, not a list placement: resolve her home
+  // before pins are removed so it keeps opening her chat while she is pinned.
+  const teamChiefThread = useMemo(() => {
+    const chiefId = team?.enabled ? team.lead?.threadId : undefined;
+    return chiefId === undefined
+      ? undefined
+      : allPlacedThreads.find((t) => t.id === chiefId);
+  }, [team, allPlacedThreads]);
+  const teamChiefPinned =
+    teamChiefThread !== undefined && teamPinnedIds.has(teamChiefThread.id);
   const teamProjects = useMemo(
     () =>
       groupTeamProjects(
@@ -1850,9 +1860,10 @@ function ProjectListComponent({
     );
     return [
       {
+        // A pinned chief is registered once, by Pinned; her tile copy only links.
         parentKey: TEAM_CHIEF_PARENT_KEY,
         items: buildProjectThreadGroups(
-          teamMemberThreads.filter((t) => t.id === team.lead?.threadId),
+          teamChiefThread && !teamChiefPinned ? [teamChiefThread] : [],
           sidebarThreadComparator,
           groupThreadsByEnvironment,
         ),
@@ -1890,6 +1901,8 @@ function ProjectListComponent({
     teamMemberOrder,
     setTeamMemberOrder,
     teamMemberThreads,
+    teamChiefThread,
+    teamChiefPinned,
     teamProjects,
     sidebarThreadComparator,
     groupThreadsByEnvironment,
@@ -1908,6 +1921,8 @@ function ProjectListComponent({
       memberOrder={teamMemberOrder}
       onCreateProjectThread={handleCreateProjectThread}
       projects={teamProjects}
+      chief={teamChiefThread}
+      chiefPinned={teamChiefPinned}
       threads={teamMemberThreads}
       onNavigate={onProjectSelect}
       treeProps={{

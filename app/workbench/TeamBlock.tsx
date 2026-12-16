@@ -11,6 +11,7 @@ import {
 import { ProjectRow, ProjectThreadTree } from "../list/ProjectRow.js";
 import type { SidebarProject } from "../model/use-sidebar-data.js";
 import type { SidebarThread } from "../model/sidebar-thread.js";
+import { ThreadRow, type ThreadRowOptions } from "../rows/ThreadRow.js";
 import { useEffect, type ComponentProps } from "react";
 import { TeamAvatar } from "./TeamAvatar.js";
 import {
@@ -27,9 +28,17 @@ import {
 import type { TeamSidebarDto } from "../../shared/boat-sidebar.js";
 import type { SidebarSectionId } from "../model/sidebar-section-id.js";
 
+const CHIEF_LINK_ROW_OPTIONS: ThreadRowOptions = {
+  kind: "default",
+  depth: 0,
+  isCompact: false,
+};
+
 export function TeamBlock({
   projects,
   memberOrder,
+  chief,
+  chiefPinned = false,
   threads,
   treeProps,
   onNavigate,
@@ -42,6 +51,11 @@ export function TeamBlock({
     teamProject: TeamSidebarDto["projects"][number];
     leadThreadIds: readonly string[];
   }[];
+  /** The chief's home thread, resolved before Pinned removes any placement. */
+  chief?: SidebarThread;
+  /** Pinned owns a pinned chief's drag identity; the tile then only links. */
+  chiefPinned?: boolean;
+  /** Member placements, already excluding pinned threads. */
   threads: readonly SidebarThread[];
   treeProps: Omit<ComponentProps<typeof ProjectThreadTree>, "threadListState">;
   onNavigate?: () => void;
@@ -73,7 +87,6 @@ export function TeamBlock({
   const hidden = useAtomValue(sidebarHiddenGroupsAtom);
   const [projectOrder, setProjectOrder] = useAtom(sidebarSectionOrderAtom);
   if (!team?.enabled) return null;
-  const chief = threads.filter((t) => t.id === team.lead?.threadId);
   const members = threads.filter((t) => t.id !== team.lead?.threadId);
   const compareThreads = compareTeamMembers(team, memberOrder);
   const docked = index.dock;
@@ -133,23 +146,36 @@ export function TeamBlock({
       }
     >
       <section className="wb-team-block" aria-label="Team">
-        {(chief.length > 0 || team.yourMove.count > 0) && (
+        {(chief !== undefined || team.yourMove.count > 0) && (
           <div
             className="wb-chief-tile"
             data-has-count={team.yourMove.count > 0 || undefined}
           >
-            {chief.length ? (
-              <ProjectThreadTree
-                {...treeProps}
-                dndParentKey={TEAM_CHIEF_PARENT_KEY}
-                sortableParentKey={TEAM_CHIEF_PARENT_KEY}
-                threadListState={{ status: "ready", threads: chief }}
-              />
-            ) : (
+            {chief === undefined ? (
               <div className="wb-chief-unavailable">
                 {team.lead?.name ?? "Team"}
                 <span>Your move</span>
               </div>
+            ) : chiefPinned ? (
+              // Her Pinned row owns the drag and nest-drop registrations for
+              // this thread id; this copy stays a plain link so they never
+              // collide in the shared DndContext.
+              <div className="relative wb-tree-stack">
+                <ThreadRow
+                  thread={chief}
+                  crossProjectId={null}
+                  isActive={treeProps.selectedThreadId === chief.id}
+                  onProjectSelect={treeProps.onProjectSelect}
+                  options={CHIEF_LINK_ROW_OPTIONS}
+                />
+              </div>
+            ) : (
+              <ProjectThreadTree
+                {...treeProps}
+                dndParentKey={TEAM_CHIEF_PARENT_KEY}
+                sortableParentKey={TEAM_CHIEF_PARENT_KEY}
+                threadListState={{ status: "ready", threads: [chief] }}
+              />
             )}
             {team.yourMove.count > 0 && (
               <div className="wb-chief-trailing">

@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { makeSidebarThread } from "../model/fixtures.js";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import type { PluginThreadListProps } from "@get-bb/plugin-sdk/app";
@@ -12,10 +18,13 @@ import {
   setPreferencesMirrorStorageForTest,
 } from "../preferences/preferences-sync.js";
 import { readFileSync } from "node:fs";
+import { resetSidebarTitleDoubleClickForTest } from "../rows/ThreadRow.js";
 
 const app = await loadPluginApp(() => import("../../app.js"));
 afterEach(() => {
   cleanup();
+  // Row title clicks in quick succession across tests read as a rename.
+  resetSidebarTitleDoubleClickForTest();
   resetPreferencesSyncForTest();
   setPreferencesMirrorStorageForTest(undefined);
 });
@@ -431,6 +440,50 @@ it("keeps the count when the chief metadata exists but its home is not loaded", 
   const pill = await screen.findByLabelText("3 need you. Open Team Today");
   expect(pill.getAttribute("href")).toBe("/plugins/boat/cloud-agents");
 });
+it.each(["chronological", "project", "machine"] as const)(
+  "keeps Nora's tile opening her chat while her home thread is pinned (%s)",
+  async (organizationMode) => {
+    const { f, onNavigate } = await mount({
+      organizationMode,
+      modify: (f) => {
+        const nora = f.threads.find((t) => t.id === f.team.lead!.threadId)!;
+        nora.isPinned = true;
+        nora.pinnedAt = 20;
+      },
+    });
+    await screen.findByLabelText("3 need you. Open Team Today");
+    const tile = document.querySelector<HTMLElement>(".wb-chief-tile")!;
+    expect(tile.querySelector(".wb-chief-unavailable")).toBeNull();
+    const home = within(tile).getByLabelText("Open Nora, chief of staff");
+    expect(home.getAttribute("data-sidebar-thread-id")).toBe("thr_nora");
+    expect(home.getAttribute("href")).toBe(
+      f.threads.find((t) => t.id === "thr_nora")!.href,
+    );
+    expect(tile.textContent).toContain("The car service is booked");
+    fireEvent.click(home);
+    expect(onNavigate).toHaveBeenCalledOnce();
+    // Her pin is still honoured: exactly one more row, in Pinned.
+    const rows = Array.from(
+      document.querySelectorAll('[data-sidebar-thread-id="thr_nora"]'),
+    );
+    expect(rows).toHaveLength(2);
+    const pinned = rows.filter((row) => !tile.contains(row));
+    expect(pinned).toHaveLength(1);
+    expect(pinned[0]!.closest(".wb-team-block")).toBeNull();
+    expect(
+      screen
+        .getByRole("button", { name: "Collapse Pinned section" })
+        .closest("[data-sidebar-sticky-group]")!
+        .contains(pinned[0]!),
+    ).toBe(true);
+    // The member list still leaves the chief to her tile.
+    expect(
+      document.querySelector(
+        '#wb-team-members [data-sidebar-thread-id="thr_nora"]',
+      ),
+    ).toBeNull();
+  },
+);
 it.each([false, true])(
   "preserves the orange ring and tooltip-free second line on unrelated Boat rows (Team=%s)",
   async (enabled) => {
